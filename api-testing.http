@@ -1,0 +1,733 @@
+###############################################################################
+# BrandFlow API — Testing File
+#
+# Usage (VS Code / Cursor REST Client extension):
+#   1. Start API:  python run.py
+#   2. Seed data:  python seed.py
+#   3. Run "Login as Creator" or "Login as Admin" first to obtain a JWT
+#   4. Click "Send Request" above any ### block
+#
+# Base URL: http://127.0.0.1:5000
+#
+# Demo accounts (after seed.py):
+#   Admin:   admin@contentgen.test  / Admin123
+#   Creator: priya@contentgen.test  / ChangeMe123
+#   Creator: kevin@contentgen.test  / ChangeMe123
+#
+# Auth:
+#   JWT  → Authorization: Bearer <token>
+#   n8n  → X-N8N-TOKEN: <N8N_SHARED_SECRET from .env>
+#
+# Common responses:
+#   200/201  Success JSON
+#   400      {"errors": ["field is required.", ...]}
+#   401      {"error": "..."}  (invalid/missing JWT or n8n token)
+#   403      {"error": "Insufficient permissions."}
+#   404      {"error": "Resource not found."}
+###############################################################################
+
+@baseUrl = http://127.0.0.1:5000
+@n8nToken = change-me-n8n-shared-secret
+
+# Seeded IDs (after seed.py — adjust if your data differs)
+@userId = 2
+@platformId = 1
+@brandProfileId = 1
+@campaignId = 1
+@contentRequestId = 1
+@contentItemId = 1
+@scheduledPostId = 1
+@templateId = 1
+
+
+###############################################################################
+# AUTHENTICATION — run one of these first
+###############################################################################
+
+### Login as Creator (Priya)
+# @name loginCreator
+# Auth: Public | Returns JWT + user object
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "priya@contentgen.test",
+  "password": "ChangeMe123"
+}
+
+### Login as Admin
+# @name loginAdmin
+# Auth: Public | Returns JWT + user object
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@contentgen.test",
+  "password": "Admin123"
+}
+
+@creatorToken = {{loginCreator.response.body.access_token}}
+@adminToken = {{loginAdmin.response.body.access_token}}
+
+
+###############################################################################
+# AUTH — /api/auth
+###############################################################################
+
+### Register new user
+# Auth: Public
+# Required: email, password (min 6), full_name
+# Optional: preferred_language (english|tamil|bilingual), role (creator|admin)
+# Response 201: { message, access_token, user }
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "email": "newuser@example.com",
+  "password": "secret123",
+  "full_name": "Jane Doe",
+  "preferred_language": "english",
+  "role": "creator"
+}
+
+### Logout
+# Auth: JWT (any role)
+# Response 200: { message: "Logged out successfully." }
+POST {{baseUrl}}/api/auth/logout
+Authorization: Bearer {{creatorToken}}
+
+### Get current user profile
+# Auth: JWT
+# Response 200: { user: { id, email, role, full_name, bio, avatar_url, preferred_language, is_active, created_at } }
+GET {{baseUrl}}/api/auth/profile
+Authorization: Bearer {{creatorToken}}
+
+### Update current user profile
+# Auth: JWT
+# All fields optional: full_name, bio, avatar_url, preferred_language
+# Response 200: { message, user }
+PUT {{baseUrl}}/api/auth/profile
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "full_name": "Priya Raman",
+  "bio": "Content creator for Saree Boutique",
+  "avatar_url": "https://example.com/avatar.png",
+  "preferred_language": "bilingual"
+}
+
+
+###############################################################################
+# USERS — /api/users
+###############################################################################
+
+### List users (admin only)
+# Query: ?q=search&role=creator|admin&status=active|inactive|true|false|1|0
+# Response 200: { users: [...] }
+GET {{baseUrl}}/api/users?q=priya&role=creator&status=active
+Authorization: Bearer {{adminToken}}
+
+### Export users CSV (admin only)
+# Response: CSV file download
+GET {{baseUrl}}/api/users/export
+Authorization: Bearer {{adminToken}}
+
+### Import users CSV (admin only)
+# Body: multipart/form-data, field name "file"
+# CSV columns: email, full_name, preferred_language, password
+# Response: { created, skipped, errors: [{ row, message }] }
+POST {{baseUrl}}/api/users/import
+Authorization: Bearer {{adminToken}}
+Content-Type: multipart/form-data; boundary=----BrandFlowBoundary
+
+------BrandFlowBoundary
+Content-Disposition: form-data; name="file"; filename="users.csv"
+Content-Type: text/csv
+
+email,full_name,preferred_language,password
+imported@example.com,Imported User,english,TempPass123
+------BrandFlowBoundary--
+
+### Get user by ID
+# Auth: admin (any user) | creator (own profile only)
+# Response 200: { user }
+GET {{baseUrl}}/api/users/{{userId}}
+Authorization: Bearer {{creatorToken}}
+
+### Update user
+# Auth: admin (any user) | creator (own profile only)
+# Fields: email, full_name, bio, avatar_url, preferred_language, role (admin only)
+# Response 200: { message, user }
+PUT {{baseUrl}}/api/users/{{userId}}
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "email": "priya@contentgen.test",
+  "full_name": "Priya Raman",
+  "bio": "Handloom saree content creator",
+  "avatar_url": null,
+  "preferred_language": "bilingual"
+}
+
+### Activate / deactivate user (admin only)
+# Body: { is_active: true|false }
+# Response 200: { message, user }
+PATCH {{baseUrl}}/api/users/{{userId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "is_active": true
+}
+
+### Delete user (admin only)
+# Response 200: { message: "User deleted." }
+DELETE {{baseUrl}}/api/users/99
+Authorization: Bearer {{adminToken}}
+
+
+###############################################################################
+# PLATFORMS — /api/platforms
+###############################################################################
+
+### List platforms
+# Auth: admin, creator
+# Query: ?q=insta&active=true|false
+# Response 200: { platforms: [{ id, name, slug, max_length, hashtag_limit, is_active, created_at }] }
+GET {{baseUrl}}/api/platforms?q=insta&active=true
+Authorization: Bearer {{creatorToken}}
+
+### Export platforms CSV (admin only)
+# Query: ?format=csv (default) or ?format=pdf
+GET {{baseUrl}}/api/platforms/export?format=csv
+Authorization: Bearer {{adminToken}}
+
+### Export platforms PDF (admin only)
+GET {{baseUrl}}/api/platforms/export?format=pdf
+Authorization: Bearer {{adminToken}}
+
+### Import platforms CSV (admin only)
+# CSV columns: name, slug, max_length, hashtag_limit
+POST {{baseUrl}}/api/platforms/import
+Authorization: Bearer {{adminToken}}
+Content-Type: multipart/form-data; boundary=----BrandFlowBoundary
+
+------BrandFlowBoundary
+Content-Disposition: form-data; name="file"; filename="platforms.csv"
+Content-Type: text/csv
+
+name,slug,max_length,hashtag_limit
+Pinterest,pinterest,500,20
+------BrandFlowBoundary--
+
+### Get platform by ID
+# Response 200: { platform }
+GET {{baseUrl}}/api/platforms/{{platformId}}
+Authorization: Bearer {{creatorToken}}
+
+### Create platform (admin only)
+# Required: name, slug
+# Optional: max_length, hashtag_limit, is_active
+# Response 201: { message, platform }
+POST {{baseUrl}}/api/platforms
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Instagram",
+  "slug": "instagram",
+  "max_length": 2200,
+  "hashtag_limit": 30,
+  "is_active": true
+}
+
+### Update platform (admin only)
+# Response 200: { message, platform }
+PUT {{baseUrl}}/api/platforms/{{platformId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Instagram",
+  "slug": "instagram",
+  "max_length": 2200,
+  "hashtag_limit": 30,
+  "is_active": true
+}
+
+### Delete platform (admin only)
+DELETE {{baseUrl}}/api/platforms/99
+Authorization: Bearer {{adminToken}}
+
+
+###############################################################################
+# BRAND PROFILES — /api/brand-profiles
+###############################################################################
+
+### List brand profiles
+# Auth: creator (own) | admin (all)
+# Response 200: { brand_profiles: [...] }
+GET {{baseUrl}}/api/brand-profiles
+Authorization: Bearer {{creatorToken}}
+
+### Export brand profiles CSV
+GET {{baseUrl}}/api/brand-profiles/export
+Authorization: Bearer {{creatorToken}}
+
+### Import brand profiles CSV
+# CSV columns: name, tone, default_language, description, sample_text
+POST {{baseUrl}}/api/brand-profiles/import
+Authorization: Bearer {{creatorToken}}
+Content-Type: multipart/form-data; boundary=----BrandFlowBoundary
+
+------BrandFlowBoundary
+Content-Disposition: form-data; name="file"; filename="brand-profiles.csv"
+Content-Type: text/csv
+
+name,tone,default_language,description,sample_text
+Festive Line,casual,bilingual,Seasonal collection,Vanakkam makkale!
+------BrandFlowBoundary--
+
+### Create brand profile
+# tone: professional|casual|humorous|inspirational|persuasive
+# default_language: english|tamil|bilingual
+# Response 201: { message, brand_profile }
+POST {{baseUrl}}/api/brand-profiles
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "name": "Saree Boutique",
+  "tone": "casual",
+  "default_language": "bilingual",
+  "description": "Handloom saree store in Chennai",
+  "sample_text": "Vanakkam makkale! New silk sarees just arrived.",
+  "is_default": true
+}
+
+### Get brand profile by ID
+GET {{baseUrl}}/api/brand-profiles/{{brandProfileId}}
+Authorization: Bearer {{creatorToken}}
+
+### Update brand profile
+# Setting is_default: true clears other defaults for the user
+PUT {{baseUrl}}/api/brand-profiles/{{brandProfileId}}
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "name": "Saree Boutique",
+  "tone": "persuasive",
+  "default_language": "bilingual",
+  "description": "Premium handloom sarees",
+  "sample_text": "Celebrate every occasion in silk.",
+  "is_default": true
+}
+
+### Set brand profile as default
+PATCH {{baseUrl}}/api/brand-profiles/{{brandProfileId}}/default
+Authorization: Bearer {{creatorToken}}
+
+### Delete brand profile
+DELETE {{baseUrl}}/api/brand-profiles/99
+Authorization: Bearer {{creatorToken}}
+
+
+###############################################################################
+# CAMPAIGNS — /api/campaigns
+###############################################################################
+
+### List campaigns
+# Query: ?status=active|archived
+# Response 200: { campaigns: [{ id, user_id, name, description, status, created_at }] }
+GET {{baseUrl}}/api/campaigns?status=active
+Authorization: Bearer {{creatorToken}}
+
+### Create campaign
+# status: active|archived (default active)
+# Response 201: { message, campaign }
+POST {{baseUrl}}/api/campaigns
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "name": "Diwali 2026",
+  "description": "Festive saree sale campaign — 30% off silk collection",
+  "status": "active"
+}
+
+### Get campaign by ID
+GET {{baseUrl}}/api/campaigns/{{campaignId}}
+Authorization: Bearer {{creatorToken}}
+
+### Export campaign PDF report
+GET {{baseUrl}}/api/campaigns/{{campaignId}}/pdf
+Authorization: Bearer {{creatorToken}}
+
+### Update campaign
+PUT {{baseUrl}}/api/campaigns/{{campaignId}}
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "name": "Diwali 2026 — Extended",
+  "description": "Extended sale through November",
+  "status": "active"
+}
+
+### Archive campaign
+PATCH {{baseUrl}}/api/campaigns/{{campaignId}}/archive
+Authorization: Bearer {{creatorToken}}
+
+### Delete campaign
+DELETE {{baseUrl}}/api/campaigns/99
+Authorization: Bearer {{creatorToken}}
+
+
+###############################################################################
+# GENERATE — /api/generate
+###############################################################################
+
+### Generate AI content
+# Auth: creator
+# Required: topic, content_type, language, platform_ids (non-empty array)
+# content_type: caption|script|ad_copy|blog_post|hashtags
+# language: english|tamil|bilingual
+# Optional: brand_profile_id, campaign_id, source_text
+# Response 201: { message, content_request: { ..., content_items: [...] } }
+# Note: Leave ANTHROPIC_API_KEY empty in .env for deterministic [MOCK] responses
+POST {{baseUrl}}/api/generate
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "topic": "Diwali sale — 30% off silk sarees",
+  "content_type": "caption",
+  "language": "bilingual",
+  "platform_ids": [1, 2, 4],
+  "brand_profile_id": 1,
+  "campaign_id": 1,
+  "source_text": null
+}
+
+
+###############################################################################
+# TOOLS — /api/tools
+###############################################################################
+
+### Script to captions
+# Required: source_text, platform_ids
+# Optional: language, brand_profile_id, campaign_id
+# Response 201: { message, content_request }
+POST {{baseUrl}}/api/tools/script-to-captions
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "source_text": "Welcome to our Diwali special! Today we showcase our finest Kanchipuram silk sarees. Each piece is handwoven by artisans in Tamil Nadu. Visit our store or shop online — 30% off this week only!",
+  "platform_ids": [1, 4],
+  "language": "bilingual",
+  "brand_profile_id": 1,
+  "campaign_id": 1
+}
+
+### Hashtag suggestions
+# Required: topic, platform_ids
+# Response 200: { suggestions: [{ platform_slug, body, hashtags }] }
+POST {{baseUrl}}/api/tools/hashtags
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "topic": "Diwali silk saree sale",
+  "platform_ids": [1, 3]
+}
+
+
+###############################################################################
+# CONTENT REQUESTS — /api/content-requests
+###############################################################################
+
+### List content requests
+# Query: ?campaign_id=1&content_type=caption&status=completed|pending|failed
+GET {{baseUrl}}/api/content-requests?campaign_id=1&status=completed
+Authorization: Bearer {{creatorToken}}
+
+### Export content requests CSV
+GET {{baseUrl}}/api/content-requests/export
+Authorization: Bearer {{creatorToken}}
+
+### Import content requests CSV
+# CSV columns: topic, content_type, platforms (comma-separated slugs), language
+POST {{baseUrl}}/api/content-requests/import
+Authorization: Bearer {{creatorToken}}
+Content-Type: multipart/form-data; boundary=----BrandFlowBoundary
+
+------BrandFlowBoundary
+Content-Disposition: form-data; name="file"; filename="content-requests.csv"
+Content-Type: text/csv
+
+topic,content_type,platforms,language
+Summer collection launch,caption,"instagram,facebook",bilingual
+------BrandFlowBoundary--
+
+### Get content request (includes content_items)
+GET {{baseUrl}}/api/content-requests/{{contentRequestId}}
+Authorization: Bearer {{creatorToken}}
+
+### Export content request PDF
+GET {{baseUrl}}/api/content-requests/{{contentRequestId}}/pdf
+Authorization: Bearer {{creatorToken}}
+
+### Generate pending content request
+# For requests with status=pending
+POST {{baseUrl}}/api/content-requests/{{contentRequestId}}/generate
+Authorization: Bearer {{creatorToken}}
+
+### Regenerate content request
+# Optional body: { platform_ids: [1, 2] } — defaults to existing item platforms
+# Response 201: { message, content_items }
+POST {{baseUrl}}/api/content-requests/{{contentRequestId}}/regenerate
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "platform_ids": [1, 2]
+}
+
+### Delete content request
+DELETE {{baseUrl}}/api/content-requests/99
+Authorization: Bearer {{creatorToken}}
+
+
+###############################################################################
+# CONTENT ITEMS — /api/content-items
+###############################################################################
+
+### List content items
+# Query: ?platform_id=1&status=draft|approved|rejected&campaign_id=1
+GET {{baseUrl}}/api/content-items?platform_id=1&status=draft
+Authorization: Bearer {{creatorToken}}
+
+### Export content items CSV
+# Query: ?format=csv (default) or ?format=pdf
+GET {{baseUrl}}/api/content-items/export?format=csv
+Authorization: Bearer {{creatorToken}}
+
+### Export content items PDF
+GET {{baseUrl}}/api/content-items/export?format=pdf
+Authorization: Bearer {{creatorToken}}
+
+### Get content item by ID
+GET {{baseUrl}}/api/content-items/{{contentItemId}}
+Authorization: Bearer {{creatorToken}}
+
+### Export content item PDF
+GET {{baseUrl}}/api/content-items/{{contentItemId}}/pdf
+Authorization: Bearer {{creatorToken}}
+
+### Update content item body / hashtags
+PUT {{baseUrl}}/api/content-items/{{contentItemId}}
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "body": "Diwali dhamaka! 30% off on our finest silk sarees. Shop now at Saree Boutique. #DiwaliSale",
+  "hashtags": "#DiwaliSale #SilkSarees #FestiveReady #Handloom"
+}
+
+### Approve content item
+# Sets status to approved (required before scheduling)
+PATCH {{baseUrl}}/api/content-items/{{contentItemId}}/approve
+Authorization: Bearer {{creatorToken}}
+
+### Reject content item
+PATCH {{baseUrl}}/api/content-items/{{contentItemId}}/reject
+Authorization: Bearer {{creatorToken}}
+
+### Delete content item
+DELETE {{baseUrl}}/api/content-items/99
+Authorization: Bearer {{creatorToken}}
+
+
+###############################################################################
+# SCHEDULED POSTS — /api/scheduled-posts
+###############################################################################
+
+### Schedule a post
+# Required: content_item_id (must be approved), scheduled_at (ISO datetime)
+# Response 201: { message, scheduled_post }
+POST {{baseUrl}}/api/scheduled-posts
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "content_item_id": 1,
+  "scheduled_at": "2026-07-16T10:00:00"
+}
+
+### List my scheduled posts (creator)
+# Query: ?status=queued|dispatched|published|failed|cancelled&from=2026-07-01T00:00:00&to=2026-07-31T23:59:59
+GET {{baseUrl}}/api/scheduled-posts/my?status=queued
+Authorization: Bearer {{creatorToken}}
+
+### Export scheduled posts CSV
+GET {{baseUrl}}/api/scheduled-posts/export?format=csv
+Authorization: Bearer {{creatorToken}}
+
+### Export scheduled posts PDF
+GET {{baseUrl}}/api/scheduled-posts/export?format=pdf
+Authorization: Bearer {{creatorToken}}
+
+### List all scheduled posts (admin only)
+GET {{baseUrl}}/api/scheduled-posts
+Authorization: Bearer {{adminToken}}
+
+### Get scheduled post by ID
+GET {{baseUrl}}/api/scheduled-posts/{{scheduledPostId}}
+Authorization: Bearer {{creatorToken}}
+
+### Get post metrics
+# Response 200: { metrics: [{ likes, comments, shares, views, fetched_at }] }
+GET {{baseUrl}}/api/scheduled-posts/{{scheduledPostId}}/metrics
+Authorization: Bearer {{creatorToken}}
+
+### Reschedule post (queued only)
+PUT {{baseUrl}}/api/scheduled-posts/{{scheduledPostId}}
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "scheduled_at": "2026-07-17T09:00:00"
+}
+
+### Cancel scheduled post (queued or dispatched)
+PATCH {{baseUrl}}/api/scheduled-posts/{{scheduledPostId}}/cancel
+Authorization: Bearer {{creatorToken}}
+
+### Dispatch post to n8n now
+# Pushes payload to N8N_WEBHOOK_URL; requires n8n configured in .env
+POST {{baseUrl}}/api/scheduled-posts/{{scheduledPostId}}/dispatch
+Authorization: Bearer {{creatorToken}}
+
+### Delete scheduled post (admin only)
+DELETE {{baseUrl}}/api/scheduled-posts/99
+Authorization: Bearer {{adminToken}}
+
+
+###############################################################################
+# PROMPT TEMPLATES — /api/prompt-templates
+###############################################################################
+
+### List prompt templates
+# Query: ?q=festive&content_type=caption
+# Returns own templates + public templates from other users
+GET {{baseUrl}}/api/prompt-templates?q=festive&content_type=caption
+Authorization: Bearer {{creatorToken}}
+
+### Create prompt template
+POST {{baseUrl}}/api/prompt-templates
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "name": "Festive Caption Template",
+  "content_type": "caption",
+  "prompt_text": "Write a festive social media caption about {topic} in a {tone} tone. Include a call to action.",
+  "is_public": false
+}
+
+### Update prompt template
+PUT {{baseUrl}}/api/prompt-templates/{{templateId}}
+Authorization: Bearer {{creatorToken}}
+Content-Type: application/json
+
+{
+  "name": "Festive Caption Template v2",
+  "content_type": "caption",
+  "prompt_text": "Write an engaging festive caption about {topic}. Use bilingual Tamil-English style.",
+  "is_public": true
+}
+
+### Delete prompt template
+DELETE {{baseUrl}}/api/prompt-templates/99
+Authorization: Bearer {{creatorToken}}
+
+
+###############################################################################
+# DASHBOARD — /api/me
+###############################################################################
+
+### Get creator dashboard
+# Response 200: { dashboard: { counts, recent_requests, upcoming_posts, published_posts } }
+GET {{baseUrl}}/api/me/dashboard
+Authorization: Bearer {{creatorToken}}
+
+### Export dashboard PDF
+GET {{baseUrl}}/api/me/dashboard/pdf
+Authorization: Bearer {{creatorToken}}
+
+
+###############################################################################
+# N8N AGENT — /api/n8n
+# Auth: X-N8N-TOKEN header (no JWT required)
+###############################################################################
+
+### Get due posts (n8n polling)
+# Returns queued posts where scheduled_at <= now; marks them dispatched
+# Response 200: { due_posts: [{ scheduled_post_id, platform, topic, body, hashtags, language, scheduled_at }] }
+GET {{baseUrl}}/api/n8n/due-posts
+X-N8N-TOKEN: {{n8nToken}}
+
+### Update post status — published
+# status: published|failed
+PATCH {{baseUrl}}/api/n8n/posts/{{scheduledPostId}}/status
+X-N8N-TOKEN: {{n8nToken}}
+Content-Type: application/json
+
+{
+  "status": "published",
+  "published_url": "https://instagram.com/p/abc123",
+  "n8n_execution_id": "exec-001"
+}
+
+### Update post status — failed
+PATCH {{baseUrl}}/api/n8n/posts/{{scheduledPostId}}/status
+X-N8N-TOKEN: {{n8nToken}}
+Content-Type: application/json
+
+{
+  "status": "failed",
+  "error_message": "Platform API rate limit exceeded"
+}
+
+### Record post metrics
+# All metric fields default to 0 if omitted
+# Response 201: { message, metric }
+POST {{baseUrl}}/api/n8n/posts/{{scheduledPostId}}/metrics
+X-N8N-TOKEN: {{n8nToken}}
+Content-Type: application/json
+
+{
+  "likes": 120,
+  "comments": 15,
+  "shares": 8,
+  "views": 3500
+}
+
+
+###############################################################################
+# END-TO-END DEMO FLOW
+# Run these in order after seed.py to test the full creator workflow
+###############################################################################
+
+# Step 1 → Login as Creator (see AUTHENTICATION section above)
+# Step 2 → Generate AI content (POST /api/generate)
+# Step 3 → Review variants (GET /api/content-requests/1)
+# Step 4 → Approve item (PATCH /api/content-items/1/approve)
+# Step 5 → Schedule post (POST /api/scheduled-posts)
+# Step 6 → Dispatch to n8n (POST /api/scheduled-posts/1/dispatch)
+# Step 7 → n8n callback (PATCH /api/n8n/posts/1/status)
+# Step 8 → Download PDF (GET /api/content-items/1/pdf)
